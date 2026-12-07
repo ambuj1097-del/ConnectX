@@ -1,0 +1,6 @@
+{
+  "name": "ConnectX",
+  "description": "Modern real-time messaging, voice & video calling, and Smart Alarm communication app.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

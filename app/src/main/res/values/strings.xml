@@ -1,0 +1,13 @@
+<resources>
+    <string name="app_name">ConnectX</string>
+    <string name="nav_chats">Chats</string>
+    <string name="nav_calls">Calls</string>
+    <string name="nav_contacts">Contacts</string>
+    <string name="nav_alarm">Alarm</string>
+    <string name="nav_profile">Profile</string>
+    <string name="auth_title">Welcome to ConnectX</string>
+    <string name="auth_subtitle">Messaging, HD calls, and Smart Alarms in one secure workspace.</string>
+    <string name="sign_out">Log Out</string>
+    <string name="upcoming_alarms">Upcoming Smart Alarms</string>
+    <string name="local_mode_notice">Local Device Mode: Data is saved on-device via Room &amp; AlarmManager. Enable Firebase for multi-device cloud sync.</string>
+</resources>
