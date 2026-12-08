@@ -96,6 +96,6 @@ jobs:
           name: ConnectX Debug ${{ steps.release_meta.outputs.tag }}
           files: ${{ steps.apk.outputs.apk_path }}
           generate_release_notes: true
-          prerelease: true
+          prerelease: 
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
