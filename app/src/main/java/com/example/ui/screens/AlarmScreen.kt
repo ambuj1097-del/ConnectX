@@ -73,8 +73,8 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.alarm.AlarmSoundOption
 import com.example.alarm.SmartAlarmScheduler
+import com.example.data.firebase.FirestoreContact
 import com.example.data.local.AlarmCategory
-import com.example.data.local.ContactEntity
 import com.example.data.local.SmartAlarmEntity
 import com.example.ui.theme.AmberGold
 import com.example.ui.theme.Emerald500
@@ -84,8 +84,8 @@ import com.example.ui.theme.Navy950
 @Composable
 fun AlarmScreen(
     alarms: List<SmartAlarmEntity>,
-    contacts: List<ContactEntity>,
-    preselectedContactForReminder: ContactEntity?,
+    contacts: List<FirestoreContact>,
+    preselectedContactForReminder: FirestoreContact?,
     onClearPreselectedContact: () -> Unit,
     getAlarmSounds: () -> List<AlarmSoundOption>,
     onPreviewSound: (String) -> Unit,
@@ -99,7 +99,7 @@ fun AlarmScreen(
         soundUri: String,
         soundTitle: String,
         category: AlarmCategory,
-        linkedContact: ContactEntity?,
+        linkedContact: FirestoreContact?,
         taskNote: String,
         snoozeMinutes: Int
     ) -> Unit,
@@ -370,8 +370,8 @@ fun AlarmScreen(
 @Composable
 private fun AlarmEditorDialog(
     initialAlarm: SmartAlarmEntity?,
-    contacts: List<ContactEntity>,
-    preselectedContact: ContactEntity?,
+    contacts: List<FirestoreContact>,
+    preselectedContact: FirestoreContact?,
     sounds: List<AlarmSoundOption>,
     onPreviewSound: (String) -> Unit,
     onStopPreview: () -> Unit,
@@ -384,7 +384,7 @@ private fun AlarmEditorDialog(
         soundUri: String,
         soundTitle: String,
         category: AlarmCategory,
-        contact: ContactEntity?,
+        contact: FirestoreContact?,
         note: String,
         snooze: Int
     ) -> Unit
@@ -401,12 +401,14 @@ private fun AlarmEditorDialog(
     var category by remember { mutableStateOf(defaultCategory) }
     var selectedContact by remember {
         mutableStateOf(
-            preselectedContact ?: contacts.firstOrNull { it.id == initialAlarm?.linkedContactId }
+            preselectedContact ?: contacts.firstOrNull {
+                !initialAlarm?.linkedContactPhone.isNullOrBlank() && it.uid == initialAlarm.linkedContactPhone
+            }
         )
     }
     var title by remember {
         mutableStateOf(
-            initialAlarm?.title ?: preselectedContact?.let { "Call ${it.name}" } ?: ""
+            initialAlarm?.title ?: preselectedContact?.let { "Call ${it.displayName}" } ?: ""
         )
     }
     var taskNote by remember { mutableStateOf(initialAlarm?.taskNote ?: "") }
@@ -475,14 +477,14 @@ private fun AlarmEditorDialog(
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             contacts.forEach { contact ->
                                 FilterChip(
-                                    selected = selectedContact?.id == contact.id,
+                                    selected = selectedContact?.uid == contact.uid,
                                     onClick = {
                                         selectedContact = contact
                                         if (title.isBlank() || title.startsWith("Call ") || title.startsWith("Message ")) {
-                                            title = if (category == AlarmCategory.CALL_FRIEND) "Call ${contact.name}" else "Message ${contact.name}"
+                                            title = if (category == AlarmCategory.CALL_FRIEND) "Call ${contact.displayName}" else "Message ${contact.displayName}"
                                         }
                                     },
-                                    label = { Text(contact.name) }
+                                    label = { Text(contact.displayName) }
                                 )
                             }
                         }

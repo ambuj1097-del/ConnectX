@@ -1,8 +1,8 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,7 +23,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.AddComment
 import androidx.compose.material.icons.filled.GroupAdd
-import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -40,7 +39,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -55,14 +53,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
-import com.example.data.local.ChatEntity
-import com.example.data.local.ContactEntity
+import com.example.data.firebase.FirestoreChat
+import com.example.data.firebase.FirestoreContact
+import com.example.data.firebase.UiState
 import com.example.data.local.SmartAlarmEntity
 import com.example.ui.components.ConnectXAvatar
+import com.example.ui.components.FirestoreErrorBanner
+import com.example.ui.components.FirestoreLoadingState
 import com.example.ui.components.UpcomingAlarmsHomeCard
 import com.example.ui.components.formatTimeShort
 import com.example.ui.theme.Emerald500
@@ -71,28 +71,31 @@ import com.example.ui.theme.Navy950
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ChatsScreen(
-    chats: List<ChatEntity>,
-    contacts: List<ContactEntity>,
+    currentUserId: String,
+    chatsState: UiState<List<FirestoreChat>>,
+    contactsState: UiState<List<FirestoreContact>>,
     enabledAlarms: List<SmartAlarmEntity>,
-    selectedChatId: Long?,
-    onSelectChat: (Long) -> Unit,
-    onStartChatWithContact: (ContactEntity) -> Unit,
-    onCreateGroup: (String, List<ContactEntity>) -> Unit,
-    onTogglePinChat: (ChatEntity) -> Unit,
-    onDeleteChat: (Long) -> Unit,
+    selectedChatId: String?,
+    onSelectChat: (String) -> Unit,
+    onStartChatWithContact: (FirestoreContact) -> Unit,
+    onCreateGroup: (String, List<FirestoreContact>) -> Unit,
+    onDeleteChat: (String) -> Unit,
     onOpenAlarms: () -> Unit,
     onToggleAlarm: (SmartAlarmEntity, Boolean) -> Unit,
-    onLoadStarterWorkspace: () -> Unit,
+    onOpenContacts: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var searchQuery by remember { mutableStateOf("") }
     var showNewChatDialog by remember { mutableStateOf(false) }
     var showNewGroupDialog by remember { mutableStateOf(false) }
 
-    val filteredChats = remember(chats, searchQuery) {
+    val chats = (chatsState as? UiState.Success)?.data ?: emptyList()
+    val contacts = (contactsState as? UiState.Success)?.data ?: emptyList()
+
+    val filteredChats = remember(chats, searchQuery, currentUserId) {
         if (searchQuery.isBlank()) chats
         else chats.filter {
-            it.title.contains(searchQuery, ignoreCase = true) ||
+            it.displayTitleFor(currentUserId).contains(searchQuery, ignoreCase = true) ||
                 it.lastMessagePreview.contains(searchQuery, ignoreCase = true)
         }
     }
@@ -152,172 +155,146 @@ fun ChatsScreen(
                 Spacer(modifier = Modifier.height(10.dp))
             }
 
-            if (filteredChats.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(24.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Image(
-                            painter = painterResource(id = R.drawable.img_empty_state),
-                            contentDescription = "No conversations yet",
-                            contentScale = ContentScale.Crop,
+            when (chatsState) {
+                is UiState.Loading -> FirestoreLoadingState("Syncing real-time chats...")
+                is UiState.Error -> FirestoreErrorBanner(chatsState.message)
+                is UiState.Success -> {
+                    if (filteredChats.isEmpty()) {
+                        Box(
                             modifier = Modifier
-                                .size(132.dp)
-                                .clip(CircleShape)
-                        )
-                        Text("No conversations yet", style = MaterialTheme.typography.titleLarge)
-                        Text(
-                            text = "Start a 1-to-1 chat, create a group, or load starter contacts to explore ConnectX.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Button(
-                                onClick = { showNewChatDialog = true },
-                                colors = ButtonDefaults.buttonColors(containerColor = Emerald500, contentColor = Navy950)
-                            ) {
-                                Text("Start Chat")
-                            }
-                            if (contacts.isEmpty()) {
-                                OutlinedButton(
-                                    onClick = onLoadStarterWorkspace,
-                                    modifier = Modifier.testTag("load_starter_chats_btn")
-                                ) {
-                                    Text("Load Starter Data")
-                                }
-                            }
-                        }
-                    }
-                }
-            } else {
-                LazyColumn(
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 88.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    items(filteredChats, key = { it.id }) { chat ->
-                        var menuExpanded by remember { mutableStateOf(false) }
-                        val isSelected = chat.id == selectedChatId
-                        Card(
-                            shape = RoundedCornerShape(18.dp),
-                            colors = CardDefaults.cardColors(
-                                containerColor = if (isSelected) {
-                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-                                } else {
-                                    MaterialTheme.colorScheme.surface
-                                }
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .combinedClickable(
-                                    onClick = { onSelectChat(chat.id) },
-                                    onLongClick = { menuExpanded = true }
-                                )
-                                .testTag("chat_card_${chat.id}")
+                                .fillMaxSize()
+                                .padding(24.dp),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Box {
-                                Row(
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Image(
+                                    painter = painterResource(id = R.drawable.img_empty_state),
+                                    contentDescription = "No conversations yet",
+                                    contentScale = ContentScale.Crop,
                                     modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(14.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    ConnectXAvatar(
-                                        name = chat.title,
-                                        colorHex = chat.avatarColorHex,
-                                        isGroup = chat.isGroup,
-                                        online = chat.online,
-                                        size = 50.dp
-                                    )
-                                    Spacer(modifier = Modifier.width(12.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
+                                        .size(132.dp)
+                                        .clip(CircleShape)
+                                )
+                                Text("No conversations yet", style = MaterialTheme.typography.titleLarge)
+                                Text(
+                                    text = "Add a friend using their ConnectX Code in Contacts, then start a real-time 1-to-1 chat or group.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    if (contacts.isNotEmpty()) {
+                                        Button(
+                                            onClick = { showNewChatDialog = true },
+                                            colors = ButtonDefaults.buttonColors(containerColor = Emerald500, contentColor = Navy950)
                                         ) {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                modifier = Modifier.weight(1f)
-                                            ) {
-                                                Text(
-                                                    text = chat.title,
-                                                    style = MaterialTheme.typography.titleMedium,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                                if (chat.pinned) {
-                                                    Icon(
-                                                        imageVector = Icons.Filled.PushPin,
-                                                        contentDescription = "Pinned",
-                                                        tint = Emerald500,
-                                                        modifier = Modifier.size(15.dp)
-                                                    )
-                                                }
-                                            }
-                                            Text(
-                                                text = formatTimeShort(chat.lastMessageTimeMillis),
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
+                                            Text("Start Chat")
                                         }
-                                        Spacer(modifier = Modifier.height(4.dp))
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Text(
-                                                text = chat.lastMessagePreview,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                            if (chat.unreadCount > 0) {
-                                                Surface(
-                                                    shape = CircleShape,
-                                                    color = Emerald500
-                                                ) {
-                                                    Text(
-                                                        text = chat.unreadCount.toString(),
-                                                        color = Navy950,
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        fontWeight = FontWeight.Bold,
-                                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                                                    )
-                                                }
-                                            }
+                                    } else {
+                                        OutlinedButton(onClick = onOpenContacts) {
+                                            Text("Add Friend")
                                         }
                                     }
                                 }
+                            }
+                        }
+                    } else {
+                        LazyColumn(
+                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 88.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            items(filteredChats, key = { it.id }) { chat ->
+                                var menuExpanded by remember { mutableStateOf(false) }
+                                val isSelected = chat.id == selectedChatId
+                                val title = chat.displayTitleFor(currentUserId)
+                                val timeMillis = (chat.updatedAt ?: chat.createdAt)?.toDate()?.time ?: System.currentTimeMillis()
+                                val colorPalette = listOf(0xFF10B981L, 0xFF0EA5E9L, 0xFF8B5CF6L, 0xFFF59E0BL, 0xFF14B8A6L)
+                                val avatarColor = colorPalette[(chat.id.hashCode() and 0x7fffffff) % colorPalette.size]
 
-                                DropdownMenu(
-                                    expanded = menuExpanded,
-                                    onDismissRequest = { menuExpanded = false }
+                                Card(
+                                    shape = RoundedCornerShape(18.dp),
+                                    colors = CardDefaults.cardColors(
+                                        containerColor = if (isSelected) {
+                                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                                        } else {
+                                            MaterialTheme.colorScheme.surface
+                                        }
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .combinedClickable(
+                                            onClick = { onSelectChat(chat.id) },
+                                            onLongClick = {
+                                                if (chat.createdBy == currentUserId) {
+                                                    menuExpanded = true
+                                                }
+                                            }
+                                        )
+                                        .testTag("chat_card_${chat.id}")
                                 ) {
-                                    DropdownMenuItem(
-                                        text = { Text(if (chat.pinned) "Unpin chat" else "Pin chat") },
-                                        onClick = {
-                                            menuExpanded = false
-                                            onTogglePinChat(chat)
+                                    Box {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(14.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            ConnectXAvatar(
+                                                name = title,
+                                                colorHex = avatarColor,
+                                                isGroup = chat.groupChat,
+                                                online = !chat.groupChat,
+                                                size = 50.dp
+                                            )
+                                            Spacer(modifier = Modifier.width(12.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Text(
+                                                        text = title,
+                                                        style = MaterialTheme.typography.titleMedium,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.weight(1f)
+                                                    )
+                                                    Text(
+                                                        text = formatTimeShort(timeMillis),
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                                Spacer(modifier = Modifier.height(4.dp))
+                                                Text(
+                                                    text = chat.lastMessagePreview.ifBlank { "Tap to message" },
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
                                         }
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("Delete chat") },
-                                        onClick = {
-                                            menuExpanded = false
-                                            onDeleteChat(chat.id)
+
+                                        if (chat.createdBy == currentUserId) {
+                                            DropdownMenu(
+                                                expanded = menuExpanded,
+                                                onDismissRequest = { menuExpanded = false }
+                                            ) {
+                                                DropdownMenuItem(
+                                                    text = { Text("Delete chat") },
+                                                    onClick = {
+                                                        menuExpanded = false
+                                                        onDeleteChat(chat.id)
+                                                    }
+                                                )
+                                            }
                                         }
-                                    )
+                                    }
                                 }
                             }
                         }
@@ -333,13 +310,13 @@ fun ChatsScreen(
             title = { Text("Start New Chat") },
             text = {
                 if (contacts.isEmpty()) {
-                    Text("No contacts yet. Add a contact or load starter data first.")
+                    Text("No contacts yet. Add a friend using their ConnectX Code in the Contacts tab first.")
                 } else {
                     LazyColumn(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.height(260.dp)
                     ) {
-                        items(contacts, key = { it.id }) { contact ->
+                        items(contacts, key = { it.uid }) { contact ->
                             Card(
                                 onClick = {
                                     showNewChatDialog = false
@@ -354,11 +331,11 @@ fun ChatsScreen(
                                         .padding(12.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    ConnectXAvatar(name = contact.name, colorHex = contact.avatarColorHex, size = 38.dp)
+                                    ConnectXAvatar(name = contact.displayName, colorHex = contact.avatarColorHex, size = 38.dp)
                                     Spacer(modifier = Modifier.width(10.dp))
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text(contact.name, style = MaterialTheme.typography.titleSmall)
-                                        Text(contact.phone, style = MaterialTheme.typography.bodySmall)
+                                        Text(contact.displayName, style = MaterialTheme.typography.titleSmall)
+                                        Text(contact.connectCode, style = MaterialTheme.typography.bodySmall)
                                     }
                                     Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null, tint = Emerald500)
                                 }
@@ -375,7 +352,7 @@ fun ChatsScreen(
 
     if (showNewGroupDialog) {
         var groupName by remember { mutableStateOf("") }
-        val selected = remember { mutableStateListOf<ContactEntity>() }
+        val selected = remember { mutableStateListOf<FirestoreContact>() }
         AlertDialog(
             onDismissRequest = { showNewGroupDialog = false },
             title = { Text("Create Group Chat") },
@@ -389,11 +366,11 @@ fun ChatsScreen(
                         modifier = Modifier.fillMaxWidth()
                     )
                     if (contacts.isEmpty()) {
-                        Text("Add contacts first to add members to a group.")
+                        Text("Add friends first to add members to a group.")
                     } else {
                         LazyColumn(modifier = Modifier.height(200.dp)) {
-                            items(contacts, key = { it.id }) { contact ->
-                                val isChecked = selected.any { it.id == contact.id }
+                            items(contacts, key = { it.uid }) { contact ->
+                                val isChecked = selected.any { it.uid == contact.uid }
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -403,11 +380,11 @@ fun ChatsScreen(
                                     Checkbox(
                                         checked = isChecked,
                                         onCheckedChange = { checked ->
-                                            if (checked) selected.add(contact) else selected.removeAll { it.id == contact.id }
+                                            if (checked) selected.add(contact) else selected.removeAll { it.uid == contact.uid }
                                         }
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
-                                    Text(contact.name, style = MaterialTheme.typography.bodyMedium)
+                                    Text(contact.displayName, style = MaterialTheme.typography.bodyMedium)
                                 }
                             }
                         }

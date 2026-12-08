@@ -108,12 +108,14 @@ class AlarmReceiver : BroadcastReceiver() {
                     .addAction(0, "Snooze ${snoozeMinutes}m", snoozePending)
                     .addAction(0, "Dismiss", dismissPending)
 
-                if ((category == AlarmCategory.CALL_FRIEND || category == AlarmCategory.MESSAGE_FRIEND) && contactId > 0) {
+                if ((category == AlarmCategory.CALL_FRIEND || category == AlarmCategory.MESSAGE_FRIEND) && (contactId > 0 || contactPhone.isNotBlank())) {
                     val actionLabel = if (category == AlarmCategory.CALL_FRIEND) "Call Now" else "Message Now"
                     val actionIntent = Intent(context, MainActivity::class.java).apply {
                         flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
                         putExtra(EXTRA_ACTION_TYPE, category.name)
                         putExtra(SmartAlarmScheduler.EXTRA_CONTACT_ID, contactId)
+                        putExtra(SmartAlarmScheduler.EXTRA_CONTACT_PHONE, contactPhone)
+                        putExtra(SmartAlarmScheduler.EXTRA_CONTACT_NAME, contactName)
                         putExtra(SmartAlarmScheduler.EXTRA_ALARM_ID, alarmId)
                     }
                     val actionPending = PendingIntent.getActivity(

@@ -1,0 +1,172 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user's private ConnectX profile",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "Firebase Auth UID" },
+        "displayName": { "type": "string", "description": "Display name" },
+        "phoneNumber": { "type": "string", "description": "Optional phone number" },
+        "about": { "type": "string", "description": "Status bio" },
+        "connectCode": { "type": "string", "description": "Shareable ConnectX invite code" },
+        "avatarUrl": { "type": "string", "description": "Optional avatar URL" },
+        "online": { "type": "boolean", "description": "Online presence flag" },
+        "lastSeenMillis": { "type": "number", "description": "Last seen epoch ms" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["uid", "displayName", "connectCode", "createdAt", "updatedAt"]
+    },
+    "InviteDirectoryEntry": {
+      "title": "InviteDirectoryEntry",
+      "description": "Public ConnectX lookup entry keyed by invite code (exact get only)",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "displayName": { "type": "string" },
+        "connectCode": { "type": "string" },
+        "about": { "type": "string" },
+        "avatarColorHex": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "connectCode", "createdAt", "updatedAt"]
+    },
+    "UserContact": {
+      "title": "UserContact",
+      "description": "Saved ConnectX contact under a user's private subcollection",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "displayName": { "type": "string" },
+        "connectCode": { "type": "string" },
+        "about": { "type": "string" },
+        "avatarColorHex": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "connectCode", "createdAt", "updatedAt"]
+    },
+    "CallLog": {
+      "title": "CallLog",
+      "description": "User's call history record",
+      "type": "object",
+      "properties": {
+        "contactId": { "type": "string" },
+        "contactName": { "type": "string" },
+        "videoCall": { "type": "boolean" },
+        "direction": { "type": "string", "enum": ["OUTGOING", "INCOMING", "MISSED"] },
+        "durationSec": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["contactId", "contactName", "videoCall", "direction", "durationSec", "createdAt"]
+    },
+    "Chat": {
+      "title": "Chat",
+      "description": "Real-time 1-to-1 or group conversation room",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "groupChat": { "type": "boolean" },
+        "memberUids": { "type": "array" },
+        "participantNames": { "type": "object" },
+        "lastMessagePreview": { "type": "string" },
+        "lastMessageSenderId": { "type": "string" },
+        "createdBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "groupChat", "memberUids", "participantNames", "lastMessagePreview", "lastMessageSenderId", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Message": {
+      "title": "Message",
+      "description": "Real-time chat message with delivery/read status",
+      "type": "object",
+      "properties": {
+        "chatId": { "type": "string" },
+        "senderId": { "type": "string" },
+        "senderName": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "type": { "type": "string", "enum": ["TEXT", "IMAGE", "VIDEO", "DOCUMENT", "VOICE"] },
+        "textContent": { "type": "string" },
+        "mediaUrl": { "type": "string" },
+        "fileName": { "type": "string" },
+        "fileSizeBytes": { "type": "number" },
+        "voiceDurationSec": { "type": "number" },
+        "status": { "type": "string", "enum": ["SENT", "DELIVERED", "READ"] },
+        "readByUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["chatId", "senderId", "senderName", "memberUids", "type", "textContent", "fileSizeBytes", "voiceDurationSec", "status", "readByUids", "createdAt", "updatedAt"]
+    },
+    "WebRtcCall": {
+      "title": "WebRtcCall",
+      "description": "WebRTC call signaling session",
+      "type": "object",
+      "properties": {
+        "callerId": { "type": "string" },
+        "callerName": { "type": "string" },
+        "calleeId": { "type": "string" },
+        "calleeName": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "videoCall": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["RINGING", "ACCEPTED", "REJECTED", "ENDED", "MISSED"] },
+        "offerSdp": { "type": "string" },
+        "answerSdp": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["callerId", "callerName", "calleeId", "calleeName", "memberUids", "videoCall", "status", "createdAt", "updatedAt"]
+    },
+    "IceCandidate": {
+      "title": "IceCandidate",
+      "description": "WebRTC ICE candidate for call signaling",
+      "type": "object",
+      "properties": {
+        "senderId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "sdpMid": { "type": "string" },
+        "sdpMLineIndex": { "type": "number" },
+        "candidate": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["senderId", "memberUids", "sdpMid", "sdpMLineIndex", "candidate", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Authenticated user's private profile"
+    },
+    "/users/{userId}/contacts/{contactUid}": {
+      "schema": { "$ref": "#/entities/UserContact" },
+      "description": "User's ConnectX contacts"
+    },
+    "/users/{userId}/call_logs/{logId}": {
+      "schema": { "$ref": "#/entities/CallLog" },
+      "description": "User's call history"
+    },
+    "/invites/{inviteCode}": {
+      "schema": { "$ref": "#/entities/InviteDirectoryEntry" },
+      "description": "Exact-code invite lookup for adding contacts across devices"
+    },
+    "/chats/{chatId}": {
+      "schema": { "$ref": "#/entities/Chat" },
+      "description": "1-to-1 and group chat rooms"
+    },
+    "/chats/{chatId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/Message" },
+      "description": "Real-time chat messages"
+    },
+    "/calls/{callId}": {
+      "schema": { "$ref": "#/entities/WebRtcCall" },
+      "description": "WebRTC signaling call documents"
+    },
+    "/calls/{callId}/candidates/{candidateId}": {
+      "schema": { "$ref": "#/entities/IceCandidate" },
+      "description": "WebRTC ICE candidates for a call"
+    }
+  }
+}

@@ -80,14 +80,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.core.content.ContextCompat
 import coil.compose.AsyncImage
-import com.example.data.local.ChatEntity
-import com.example.data.local.MessageEntity
+import com.example.data.firebase.FirestoreChat
+import com.example.data.firebase.FirestoreMessage
 import com.example.data.local.MessageStatus
 import com.example.data.local.MessageType
 import com.example.media.VoicePlaybackState
 import com.example.ui.components.ConnectXAvatar
 import com.example.ui.components.formatDuration
-import com.example.ui.components.formatLastSeen
 import com.example.ui.components.formatTimeShort
 import com.example.ui.theme.DangerRed
 import com.example.ui.theme.Emerald500
@@ -99,8 +98,9 @@ import com.example.ui.theme.ReadBlue
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChatDetailScreen(
-    chat: ChatEntity?,
-    messages: List<MessageEntity>,
+    currentUserId: String,
+    chat: FirestoreChat?,
+    messages: List<FirestoreMessage>,
     voicePlaybackState: VoicePlaybackState,
     isRecordingVoice: Boolean,
     recordingSeconds: Int,
@@ -112,7 +112,7 @@ fun ChatDetailScreen(
     onStartVoiceRecording: () -> Unit,
     onStopAndSendVoice: () -> Unit,
     onCancelVoiceRecording: () -> Unit,
-    onToggleVoicePlay: (Long, String?) -> Unit,
+    onToggleVoicePlay: (String, String?) -> Unit,
     onStartVoiceCall: () -> Unit,
     onStartVideoCall: () -> Unit,
     modifier: Modifier = Modifier
@@ -165,6 +165,13 @@ fun ChatDetailScreen(
         return
     }
 
+    val title = chat.displayTitleFor(currentUserId)
+    val subtitle = if (chat.groupChat) {
+        chat.participantNames.values.joinToString(", ").ifBlank { "${chat.memberUids.size} members" }
+    } else {
+        "Real-time Cloud Sync"
+    }
+
     Scaffold(
         modifier = modifier
             .fillMaxSize()
@@ -184,24 +191,24 @@ fun ChatDetailScreen(
                 title = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         ConnectXAvatar(
-                            name = chat.title,
-                            colorHex = chat.avatarColorHex,
-                            isGroup = chat.isGroup,
-                            online = chat.online,
+                            name = title,
+                            colorHex = 0xFF10B981L,
+                            isGroup = chat.groupChat,
+                            online = !chat.groupChat,
                             size = 40.dp
                         )
                         Spacer(modifier = Modifier.width(10.dp))
                         Column {
                             Text(
-                                text = chat.title,
+                                text = title,
                                 style = MaterialTheme.typography.titleMedium,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = if (chat.isGroup) chat.participantNamesCsv else formatLastSeen(chat.online, chat.lastSeenMillis),
+                                text = subtitle,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (chat.online && !chat.isGroup) Emerald500 else MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = Emerald500,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -209,11 +216,13 @@ fun ChatDetailScreen(
                     }
                 },
                 actions = {
-                    IconButton(onClick = onStartVoiceCall, modifier = Modifier.testTag("chat_voice_call_btn")) {
-                        Icon(Icons.Filled.Call, contentDescription = "Voice Call", tint = Emerald500)
-                    }
-                    IconButton(onClick = onStartVideoCall, modifier = Modifier.testTag("chat_video_call_btn")) {
-                        Icon(Icons.Filled.Videocam, contentDescription = "Video Call", tint = Emerald500)
+                    if (!chat.groupChat) {
+                        IconButton(onClick = onStartVoiceCall, modifier = Modifier.testTag("chat_voice_call_btn")) {
+                            Icon(Icons.Filled.Call, contentDescription = "Voice Call", tint = Emerald500)
+                        }
+                        IconButton(onClick = onStartVideoCall, modifier = Modifier.testTag("chat_video_call_btn")) {
+                            Icon(Icons.Filled.Videocam, contentDescription = "Video Call", tint = Emerald500)
+                        }
                     }
                 }
             )
@@ -233,12 +242,14 @@ fun ChatDetailScreen(
                     .fillMaxWidth()
             ) {
                 items(messages, key = { it.id }) { msg ->
+                    val isMe = msg.senderId == currentUserId
                     MessageBubble(
                         message = msg,
-                        showSenderName = chat.isGroup && !msg.isFromMe,
+                        isMe = isMe,
+                        showSenderName = chat.groupChat && !isMe,
                         playbackState = voicePlaybackState,
-                        onTogglePlayVoice = { onToggleVoicePlay(msg.id, msg.mediaUri) },
-                        onOpenMedia = { previewMediaUri = msg.mediaUri },
+                        onTogglePlayVoice = { onToggleVoicePlay(msg.id, msg.mediaUrl) },
+                        onOpenMedia = { previewMediaUri = msg.mediaUrl },
                         onOpenDocument = { uriStr ->
                             if (!uriStr.isNullOrBlank()) {
                                 try {
@@ -445,14 +456,18 @@ fun ChatDetailScreen(
 
 @Composable
 private fun MessageBubble(
-    message: MessageEntity,
+    message: FirestoreMessage,
+    isMe: Boolean,
     showSenderName: Boolean,
     playbackState: VoicePlaybackState,
     onTogglePlayVoice: () -> Unit,
     onOpenMedia: () -> Unit,
     onOpenDocument: (String?) -> Unit
 ) {
-    val isMe = message.isFromMe
+    val msgType = enumValues<MessageType>().firstOrNull { it.name == message.type } ?: MessageType.TEXT
+    val msgStatus = enumValues<MessageStatus>().firstOrNull { it.name == message.status } ?: MessageStatus.SENT
+    val timeMillis = message.createdAt?.toDate()?.time ?: System.currentTimeMillis()
+
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = if (isMe) Arrangement.End else Arrangement.Start
@@ -478,9 +493,9 @@ private fun MessageBubble(
                     Spacer(modifier = Modifier.height(2.dp))
                 }
 
-                when (message.type) {
+                when (msgType) {
                     MessageType.IMAGE, MessageType.VIDEO -> {
-                        if (!message.mediaUri.isNullOrBlank()) {
+                        if (!message.mediaUrl.isNullOrBlank()) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -489,12 +504,12 @@ private fun MessageBubble(
                                     .clickable(onClick = onOpenMedia)
                             ) {
                                 AsyncImage(
-                                    model = Uri.parse(message.mediaUri),
+                                    model = Uri.parse(message.mediaUrl),
                                     contentDescription = message.textContent,
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier.fillMaxSize()
                                 )
-                                if (message.type == MessageType.VIDEO) {
+                                if (msgType == MessageType.VIDEO) {
                                     Surface(
                                         shape = CircleShape,
                                         color = Navy950.copy(alpha = 0.72f),
@@ -513,7 +528,7 @@ private fun MessageBubble(
                         Text(
                             text = message.fileName ?: message.textContent,
                             color = Color.White,
-                            style = MaterialTheme.typography.bodySmall
+                            style = MaterialTheme.typography.bodyMedium
                         )
                     }
 
@@ -523,7 +538,7 @@ private fun MessageBubble(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(Color.White.copy(alpha = 0.08f))
-                                .clickable { onOpenDocument(message.mediaUri) }
+                                .clickable { onOpenDocument(message.mediaUrl) }
                                 .padding(10.dp)
                         ) {
                             Icon(Icons.Filled.Description, contentDescription = "Document", tint = Emerald500)
@@ -538,7 +553,7 @@ private fun MessageBubble(
                                 )
                                 if (message.fileSizeBytes > 0) {
                                     Text(
-                                        text = "${(message.fileSizeBytes / 1024L).coerceAtLeast(1)} KB • Tap to open",
+                                        text = "${(message.fileSizeBytes / 1024L).coerceAtLeast(1)} KB",
                                         color = Color.White.copy(alpha = 0.7f),
                                         style = MaterialTheme.typography.labelSmall
                                     )
@@ -569,7 +584,7 @@ private fun MessageBubble(
                                 )
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Text(
-                                    text = formatDuration(message.voiceDurationSec),
+                                    text = formatDuration(message.voiceDurationSec.toInt()),
                                     color = Color.White.copy(alpha = 0.8f),
                                     style = MaterialTheme.typography.labelSmall
                                 )
@@ -593,19 +608,19 @@ private fun MessageBubble(
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Text(
-                        text = formatTimeShort(message.timestampMillis),
+                        text = formatTimeShort(timeMillis),
                         color = Color.White.copy(alpha = 0.65f),
                         style = MaterialTheme.typography.labelSmall
                     )
                     if (isMe) {
-                        val (icon, tint) = when (message.status) {
+                        val (icon, tint) = when (msgStatus) {
                             MessageStatus.SENT -> Icons.Filled.Done to Color.White.copy(alpha = 0.65f)
                             MessageStatus.DELIVERED -> Icons.Filled.DoneAll to Color.White.copy(alpha = 0.65f)
                             MessageStatus.READ -> Icons.Filled.DoneAll to ReadBlue
                         }
                         Icon(
                             imageVector = icon,
-                            contentDescription = message.status.name,
+                            contentDescription = msgStatus.name,
                             tint = tint,
                             modifier = Modifier.size(15.dp)
                         )

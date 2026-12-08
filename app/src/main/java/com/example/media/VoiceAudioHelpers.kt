@@ -87,7 +87,7 @@ class VoiceRecorderHelper(private val context: Context) {
 }
 
 data class VoicePlaybackState(
-    val playingMessageId: Long? = null,
+    val playingMessageId: String? = null,
     val progress: Float = 0f
 )
 
@@ -98,7 +98,7 @@ class VoicePlayerHelper(private val context: Context, private val scope: Corouti
     private val _state = MutableStateFlow(VoicePlaybackState())
     val state: StateFlow<VoicePlaybackState> = _state.asStateFlow()
 
-    fun togglePlay(messageId: Long, uriString: String) {
+    fun togglePlay(messageId: String, uriString: String) {
         if (_state.value.playingMessageId == messageId) {
             stop()
             return

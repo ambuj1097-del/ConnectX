@@ -1,14 +1,7 @@
 package com.example.ui.screens
 
-import android.net.Uri
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,53 +10,49 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AddAPhoto
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.Phone
-import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.automirrored.filled.Login
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import coil.compose.AsyncImage
+import androidx.credentials.CredentialManager
 import com.example.R
+import com.example.data.firebase.attemptAutoSignIn
+import com.example.data.firebase.onGoogleSignInClicked
 import com.example.ui.theme.Emerald400
 import com.example.ui.theme.Emerald500
 import com.example.ui.theme.Navy850
@@ -72,24 +61,29 @@ import com.example.ui.theme.Navy950
 
 @Composable
 fun AuthScreen(
-    initialName: String,
-    initialPhone: String,
-    onAuthCompleted: (name: String, phone: String, avatarUri: String?) -> Unit
+    onAuthSuccess: () -> Unit
 ) {
-    var phoneInput by rememberSaveable { mutableStateOf(initialPhone.ifBlank { "+1 415 555 0100" }) }
-    var nameInput by rememberSaveable { mutableStateOf(initialName) }
-    var otpSent by rememberSaveable { mutableStateOf(false) }
-    var generatedOtp by rememberSaveable { mutableStateOf("482910") }
-    var otpInput by rememberSaveable { mutableStateOf("") }
-    var avatarUri by rememberSaveable { mutableStateOf<String?>(null) }
-    var errorMessage by rememberSaveable { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
 
-    val photoPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri: Uri? ->
-        if (uri != null) {
-            avatarUri = uri.toString()
-        }
+    var isCheckingAutoSignIn by remember { mutableStateOf(true) }
+    var isLoading by remember { mutableStateOf(false) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+        attemptAutoSignIn(
+            context = context,
+            credentialManager = credentialManager,
+            onAuthSuccess = {
+                isCheckingAutoSignIn = false
+                onAuthSuccess()
+            },
+            onUnauthenticated = {
+                isCheckingAutoSignIn = false
+            },
+            scope = scope
+        )
     }
 
     Box(
@@ -100,8 +94,7 @@ fun AuthScreen(
                     listOf(Navy950, Navy900, Color(0xFF062522))
                 )
             )
-            .safeDrawingPadding()
-            .imePadding(),
+            .safeDrawingPadding(),
         contentAlignment = Alignment.Center
     ) {
         Column(
@@ -111,7 +104,7 @@ fun AuthScreen(
                 .verticalScroll(rememberScrollState())
                 .padding(20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.Center
         ) {
             Card(
                 shape = RoundedCornerShape(24.dp),
@@ -125,22 +118,22 @@ fun AuthScreen(
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(170.dp)
+                            .height(190.dp)
                     )
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(170.dp)
+                            .height(190.dp)
                             .background(
                                 Brush.verticalGradient(
-                                    listOf(Color.Transparent, Navy900.copy(alpha = 0.88f))
+                                    listOf(Color.Transparent, Navy900.copy(alpha = 0.9f))
                                 )
                             )
                     )
                     Column(
                         modifier = Modifier
                             .align(Alignment.BottomStart)
-                            .padding(18.dp)
+                            .padding(20.dp)
                     ) {
                         Text(
                             text = "ConnectX",
@@ -148,13 +141,15 @@ fun AuthScreen(
                             color = Emerald400
                         )
                         Text(
-                            text = "Messaging • HD Calls • Smart Alarm",
+                            text = "Real-Time Chat • WebRTC Calls • Smart Alarm",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = Color.White.copy(alpha = 0.88f)
+                            color = Color.White.copy(alpha = 0.9f)
                         )
                     }
                 }
             }
+
+            Spacer(modifier = Modifier.height(18.dp))
 
             Card(
                 shape = RoundedCornerShape(24.dp),
@@ -162,133 +157,40 @@ fun AuthScreen(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
-                    modifier = Modifier.padding(20.dp),
+                    modifier = Modifier.padding(22.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
-                        text = if (!otpSent) "Sign in with Phone" else "Verify OTP & Profile",
+                        text = "Sign In or Create Account",
                         style = MaterialTheme.typography.headlineSmall,
                         color = MaterialTheme.colorScheme.onSurface
                     )
 
+                    Text(
+                        text = "ConnectX uses Firebase Authentication and Cloud Firestore so your chats, delivery receipts, and WebRTC voice & video calls sync in real time across devices.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(14.dp),
                         color = Emerald500.copy(alpha = 0.12f),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Row(
-                            modifier = Modifier.padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Lock,
-                                contentDescription = null,
-                                tint = Emerald500,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = if (!otpSent) {
-                                    "Local Verification Mode active (Firebase setup was declined). Enter your phone number to generate a local OTP."
-                                } else {
-                                    "Local Verification Code: $generatedOtp"
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                    }
-
-                    OutlinedTextField(
-                        value = phoneInput,
-                        onValueChange = {
-                            phoneInput = it
-                            errorMessage = null
-                        },
-                        label = { Text("Phone Number") },
-                        leadingIcon = { Icon(Icons.Filled.Phone, contentDescription = null) },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                        singleLine = true,
-                        enabled = !otpSent,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("auth_phone_input")
-                    )
-
-                    AnimatedVisibility(visible = otpSent) {
                         Column(
-                            verticalArrangement = Arrangement.spacedBy(14.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(84.dp)
-                                    .clip(CircleShape)
-                                    .background(Emerald500.copy(alpha = 0.14f))
-                                    .border(2.dp, Emerald500, CircleShape)
-                                    .clickable {
-                                        photoPicker.launch(
-                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                        )
-                                    }
-                                    .testTag("auth_avatar_picker"),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                if (!avatarUri.isNullOrBlank()) {
-                                    AsyncImage(
-                                        model = Uri.parse(avatarUri),
-                                        contentDescription = "Selected profile picture",
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
-                                } else {
-                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                        Icon(
-                                            imageVector = Icons.Filled.AddAPhoto,
-                                            contentDescription = "Pick profile photo",
-                                            tint = Emerald500
-                                        )
-                                        Text(
-                                            text = "Photo",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = Emerald500
-                                        )
-                                    }
-                                }
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Icon(Icons.Filled.CloudDone, contentDescription = null, tint = Emerald500, modifier = Modifier.size(18.dp))
+                                Text("Instant cross-device Firestore messaging", style = MaterialTheme.typography.bodySmall)
                             }
-
-                            OutlinedTextField(
-                                value = otpInput,
-                                onValueChange = {
-                                    if (it.length <= 6) otpInput = it.filter { ch -> ch.isDigit() }
-                                    errorMessage = null
-                                },
-                                label = { Text("6-Digit OTP Code") },
-                                leadingIcon = { Icon(Icons.Filled.VerifiedUser, contentDescription = null) },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                singleLine = true,
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("auth_otp_input")
-                            )
-
-                            OutlinedTextField(
-                                value = nameInput,
-                                onValueChange = {
-                                    nameInput = it
-                                    errorMessage = null
-                                },
-                                label = { Text("Display Name") },
-                                leadingIcon = { Icon(Icons.Filled.Person, contentDescription = null) },
-                                singleLine = true,
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("auth_name_input")
-                            )
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Icon(Icons.Filled.Security, contentDescription = null, tint = Emerald500, modifier = Modifier.size(18.dp))
+                                Text("Zero-trust participant isolation & WebRTC calling", style = MaterialTheme.typography.bodySmall)
+                            }
                         }
                     }
 
@@ -301,75 +203,51 @@ fun AuthScreen(
                         )
                     }
 
-                    if (!otpSent) {
-                        Button(
-                            onClick = {
-                                val cleaned = phoneInput.trim()
-                                if (cleaned.length < 7) {
-                                    errorMessage = "Please enter a valid phone number."
-                                } else {
-                                    generatedOtp = (100000..999999).random().toString()
-                                    otpInput = generatedOtp
-                                    otpSent = true
-                                    errorMessage = null
+                    Button(
+                        onClick = {
+                            errorMessage = null
+                            isLoading = true
+                            onGoogleSignInClicked(
+                                context = context,
+                                credentialManager = credentialManager,
+                                onAuthSuccess = {
+                                    isLoading = false
+                                    onAuthSuccess()
+                                },
+                                onAuthError = { msg ->
+                                    isLoading = false
+                                    errorMessage = msg
+                                },
+                                scope = scope,
+                                onAuthCancelled = {
+                                    isLoading = false
+                                    errorMessage = "Sign-in was cancelled. Select an account to continue."
                                 }
-                            },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = Emerald500,
-                                contentColor = Navy950
-                            ),
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(52.dp)
-                                .testTag("auth_send_otp_button")
-                        ) {
-                            Text("Send Verification Code", fontWeight = FontWeight.Bold)
-                        }
-                    } else {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            OutlinedButton(
-                                onClick = {
-                                    otpSent = false
-                                    errorMessage = null
-                                },
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(52.dp)
-                            ) {
-                                Text("Back")
-                            }
-
-                            Button(
-                                onClick = {
-                                    when {
-                                        otpInput.trim() != generatedOtp -> {
-                                            errorMessage = "Invalid OTP code. Expected $generatedOtp."
-                                        }
-                                        nameInput.trim().length < 2 -> {
-                                            errorMessage = "Please enter your display name."
-                                        }
-                                        else -> {
-                                            onAuthCompleted(nameInput.trim(), phoneInput.trim(), avatarUri)
-                                        }
-                                    }
-                                },
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = Emerald500,
-                                    contentColor = Navy950
-                                ),
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier
-                                    .weight(2f)
-                                    .height(52.dp)
-                                    .testTag("auth_verify_button")
-                            ) {
-                                Text("Verify & Continue", fontWeight = FontWeight.Bold)
-                            }
+                            )
+                        },
+                        enabled = !isLoading && !isCheckingAutoSignIn,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Emerald500,
+                            contentColor = Navy950
+                        ),
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(54.dp)
+                            .testTag("google_sign_in_button")
+                    ) {
+                        if (isLoading || isCheckingAutoSignIn) {
+                            CircularProgressIndicator(
+                                color = Navy950,
+                                strokeWidth = 2.5.dp,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(if (isCheckingAutoSignIn) "Checking session..." else "Signing in...", fontWeight = FontWeight.Bold)
+                        } else {
+                            Icon(Icons.AutoMirrored.Filled.Login, contentDescription = null)
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text("Sign in with Google", fontWeight = FontWeight.Bold)
                         }
                     }
                 }

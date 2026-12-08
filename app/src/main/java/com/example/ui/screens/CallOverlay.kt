@@ -5,16 +5,13 @@ import android.content.pm.PackageManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.camera.core.CameraSelector
-import androidx.camera.core.Preview
-import androidx.camera.lifecycle.ProcessCameraProvider
-import androidx.camera.view.PreviewView
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,9 +23,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CallEnd
 import androidx.compose.material.icons.filled.Cameraswitch
@@ -36,8 +36,6 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.VideocamOff
-import androidx.compose.material.icons.automirrored.filled.VolumeUp
-import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -65,7 +63,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.ui.components.ConnectXAvatar
 import com.example.ui.components.formatDuration
 import com.example.ui.theme.DangerRed
@@ -76,10 +73,14 @@ import com.example.ui.theme.Navy900
 import com.example.ui.theme.Navy950
 import com.example.ui.viewmodel.ActiveCallUiState
 import com.example.ui.viewmodel.CallStage
+import com.example.webrtc.WebRtcCallEngine
+import org.webrtc.RendererCommon
+import org.webrtc.SurfaceViewRenderer
 
 @Composable
 fun CallOverlay(
     callState: ActiveCallUiState,
+    webRtcEngine: WebRtcCallEngine,
     onAccept: () -> Unit,
     onReject: () -> Unit,
     onEndCall: () -> Unit,
@@ -132,9 +133,12 @@ fun CallOverlay(
                 )
             )
     ) {
-        if (callState.isVideo && callState.isCameraOn && hasCameraPermission && callState.stage != CallStage.INCOMING) {
-            CameraXPreview(
-                useFrontCamera = callState.useFrontCamera,
+        // Fullscreen remote WebRTC video feed when video call is active
+        if (callState.isVideo && callState.stage == CallStage.CONNECTED) {
+            WebRtcVideoSurface(
+                webRtcEngine = webRtcEngine,
+                isLocal = false,
+                mirror = false,
                 modifier = Modifier.fillMaxSize()
             )
             Box(
@@ -143,13 +147,35 @@ fun CallOverlay(
                     .background(
                         Brush.verticalGradient(
                             listOf(
-                                Navy950.copy(alpha = 0.72f),
+                                Navy950.copy(alpha = 0.65f),
                                 Color.Transparent,
-                                Navy950.copy(alpha = 0.85f)
+                                Navy950.copy(alpha = 0.8f)
                             )
                         )
                     )
             )
+        }
+
+        // Local camera Picture-in-Picture feed when camera is enabled
+        if (callState.isVideo && callState.isCameraOn && hasCameraPermission && callState.stage != CallStage.INCOMING) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .safeDrawingPadding()
+                    .padding(top = 18.dp, end = 16.dp)
+                    .width(106.dp)
+                    .height(154.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .border(2.dp, Emerald500.copy(alpha = 0.7f), RoundedCornerShape(16.dp))
+                    .background(Navy850)
+            ) {
+                WebRtcVideoSurface(
+                    webRtcEngine = webRtcEngine,
+                    isLocal = true,
+                    mirror = callState.useFrontCamera,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
         }
 
         Column(
@@ -168,8 +194,11 @@ fun CallOverlay(
                 ) {
                     Text(
                         text = buildString {
-                            append(if (callState.isVideo) "HD Video Call" else "HD Voice Call")
-                            append(" • Local Preview")
+                            append(if (callState.isVideo) "WebRTC Video Call" else "WebRTC Voice Call")
+                            if (!callState.connectionNote.isNullOrBlank()) {
+                                append(" • ")
+                                append(callState.connectionNote)
+                            }
                         },
                         color = Emerald400,
                         style = MaterialTheme.typography.labelMedium,
@@ -187,7 +216,7 @@ fun CallOverlay(
                 Text(
                     text = when (callState.stage) {
                         CallStage.INCOMING -> if (callState.isVideo) "Incoming video call..." else "Incoming voice call..."
-                        CallStage.OUTGOING -> "Calling..."
+                        CallStage.OUTGOING -> "Ringing..."
                         CallStage.CONNECTED -> formatDuration(callState.elapsedSec)
                         CallStage.IDLE -> ""
                     },
@@ -196,8 +225,8 @@ fun CallOverlay(
                 )
             }
 
-            // Center avatar (shown for voice calls, incoming calls, or camera-off video calls)
-            if (!callState.isVideo || !callState.isCameraOn || callState.stage == CallStage.INCOMING || !hasCameraPermission) {
+            // Center avatar (shown for voice calls, incoming calls, or before connected video)
+            if (!callState.isVideo || callState.stage != CallStage.CONNECTED) {
                 val pulse = rememberInfiniteTransition(label = "call_pulse")
                 val scale by pulse.animateFloat(
                     initialValue = 1f,
@@ -225,13 +254,19 @@ fun CallOverlay(
                             size = 124.dp
                         )
                     }
-                    if (callState.isVideo && !hasCameraPermission && callState.stage != CallStage.INCOMING) {
+                    if (!hasAudioPermission || (callState.isVideo && !hasCameraPermission && callState.stage != CallStage.INCOMING)) {
                         Spacer(modifier = Modifier.height(16.dp))
                         Button(
-                            onClick = { permissionLauncher.launch(arrayOf(Manifest.permission.CAMERA)) },
+                            onClick = {
+                                val perms = buildList {
+                                    if (!hasAudioPermission) add(Manifest.permission.RECORD_AUDIO)
+                                    if (callState.isVideo && !hasCameraPermission) add(Manifest.permission.CAMERA)
+                                }.toTypedArray()
+                                permissionLauncher.launch(perms)
+                            },
                             colors = ButtonDefaults.buttonColors(containerColor = Emerald500, contentColor = Navy950)
                         ) {
-                            Text("Enable Camera Preview")
+                            Text("Grant Call Permissions")
                         }
                     }
                 }
@@ -370,44 +405,44 @@ private fun CallControlPill(
 }
 
 @Composable
-private fun CameraXPreview(
-    useFrontCamera: Boolean,
+private fun WebRtcVideoSurface(
+    webRtcEngine: WebRtcCallEngine,
+    isLocal: Boolean,
+    mirror: Boolean,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
-    val previewView = remember { PreviewView(context) }
+    val renderer = remember { SurfaceViewRenderer(context) }
 
-    DisposableEffect(useFrontCamera, lifecycleOwner) {
-        val cameraProviderFuture = ProcessCameraProvider.getInstance(context)
-        val executor = ContextCompat.getMainExecutor(context)
-        val listener = Runnable {
-            try {
-                val cameraProvider = cameraProviderFuture.get()
-                val preview = Preview.Builder().build().also {
-                    it.surfaceProvider = previewView.surfaceProvider
-                }
-                val selector = if (useFrontCamera) {
-                    CameraSelector.DEFAULT_FRONT_CAMERA
-                } else {
-                    CameraSelector.DEFAULT_BACK_CAMERA
-                }
-                cameraProvider.unbindAll()
-                cameraProvider.bindToLifecycle(lifecycleOwner, selector, preview)
-            } catch (_: Exception) {
-            }
+    DisposableEffect(Unit) {
+        renderer.init(webRtcEngine.eglContext, null)
+        renderer.setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FILL)
+        renderer.setEnableHardwareScaler(true)
+        if (isLocal) {
+            renderer.setZOrderMediaOverlay(true)
+            webRtcEngine.attachLocalSink(renderer)
+        } else {
+            webRtcEngine.attachRemoteSink(renderer)
         }
-        cameraProviderFuture.addListener(listener, executor)
         onDispose {
+            if (isLocal) {
+                webRtcEngine.attachLocalSink(null)
+            } else {
+                webRtcEngine.attachRemoteSink(null)
+            }
             try {
-                cameraProviderFuture.get().unbindAll()
+                renderer.release()
             } catch (_: Exception) {
             }
         }
     }
 
+    LaunchedEffect(mirror) {
+        renderer.setMirror(mirror)
+    }
+
     AndroidView(
-        factory = { previewView },
+        factory = { renderer },
         modifier = modifier
     )
 }

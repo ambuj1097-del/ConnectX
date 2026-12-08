@@ -178,7 +178,7 @@ class AlarmRingingActivity : ComponentActivity() {
                             modifier = Modifier.fillMaxWidth(),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            if ((category == AlarmCategory.CALL_FRIEND || category == AlarmCategory.MESSAGE_FRIEND) && contactId > 0) {
+                            if ((category == AlarmCategory.CALL_FRIEND || category == AlarmCategory.MESSAGE_FRIEND) && (contactId > 0 || contactPhone.isNotBlank())) {
                                 Button(
                                     onClick = {
                                         dismissAlarm(alarmId)
@@ -186,6 +186,8 @@ class AlarmRingingActivity : ComponentActivity() {
                                             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
                                             putExtra(AlarmReceiver.EXTRA_ACTION_TYPE, category.name)
                                             putExtra(SmartAlarmScheduler.EXTRA_CONTACT_ID, contactId)
+                                            putExtra(SmartAlarmScheduler.EXTRA_CONTACT_PHONE, contactPhone)
+                                            putExtra(SmartAlarmScheduler.EXTRA_CONTACT_NAME, contactName)
                                         }
                                         startActivity(mainIntent)
                                         finish()

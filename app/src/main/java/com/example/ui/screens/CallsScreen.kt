@@ -21,7 +21,7 @@ import androidx.compose.material.icons.automirrored.filled.CallMissed
 import androidx.compose.material.icons.automirrored.filled.CallReceived
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.DeleteSweep
-import androidx.compose.material.icons.filled.PhoneCallback
+import androidx.compose.material.icons.automirrored.filled.PhoneCallback
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -45,10 +45,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.data.firebase.FirestoreCallLog
+import com.example.data.firebase.FirestoreContact
+import com.example.data.firebase.UiState
 import com.example.data.local.CallDirection
-import com.example.data.local.CallLogEntity
-import com.example.data.local.ContactEntity
 import com.example.ui.components.ConnectXAvatar
+import com.example.ui.components.FirestoreErrorBanner
+import com.example.ui.components.FirestoreLoadingState
 import com.example.ui.components.formatDuration
 import com.example.ui.components.formatTimeShort
 import com.example.ui.theme.DangerRed
@@ -57,17 +60,19 @@ import com.example.ui.theme.Navy950
 
 @Composable
 fun CallsScreen(
-    callLogs: List<CallLogEntity>,
-    contacts: List<ContactEntity>,
-    onStartVoiceCall: (ContactEntity) -> Unit,
-    onStartVideoCall: (ContactEntity) -> Unit,
-    onTestIncomingCall: (ContactEntity, Boolean) -> Unit,
-    onCallbackLog: (CallLogEntity, Boolean) -> Unit,
+    callLogsState: UiState<List<FirestoreCallLog>>,
+    contactsState: UiState<List<FirestoreContact>>,
+    onStartVoiceCall: (FirestoreContact) -> Unit,
+    onStartVideoCall: (FirestoreContact) -> Unit,
+    onCallbackLog: (FirestoreCallLog, Boolean) -> Unit,
     onClearHistory: () -> Unit,
     onOpenContacts: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var showCallPicker by remember { mutableStateOf(false) }
+
+    val callLogs = (callLogsState as? UiState.Success)?.data ?: emptyList()
+    val contacts = (contactsState as? UiState.Success)?.data ?: emptyList()
 
     Column(modifier = modifier.fillMaxSize()) {
         Row(
@@ -80,7 +85,7 @@ fun CallsScreen(
             Column {
                 Text("Calls", style = MaterialTheme.typography.headlineMedium)
                 Text(
-                    text = "HD Voice & Video History",
+                    text = "WebRTC Voice & Video History",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -110,116 +115,126 @@ fun CallsScreen(
             }
         }
 
-        if (callLogs.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(28.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(24.dp),
-                        color = Emerald500.copy(alpha = 0.14f),
-                        modifier = Modifier.size(72.dp)
+        when (callLogsState) {
+            is UiState.Loading -> FirestoreLoadingState("Loading call history...")
+            is UiState.Error -> FirestoreErrorBanner(callLogsState.message)
+            is UiState.Success -> {
+                if (callLogs.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(28.dp),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Filled.PhoneCallback,
-                                contentDescription = null,
-                                tint = Emerald500,
-                                modifier = Modifier.size(34.dp)
-                            )
-                        }
-                    }
-                    Text("No recent calls", style = MaterialTheme.typography.titleLarge)
-                    Text(
-                        text = "Start a voice or video call from your contacts, or test an incoming call screen.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        OutlinedButton(onClick = onOpenContacts) {
-                            Text("Browse Contacts")
-                        }
-                        if (contacts.isNotEmpty()) {
-                            Button(
-                                onClick = { showCallPicker = true },
-                                colors = ButtonDefaults.buttonColors(containerColor = Emerald500, contentColor = Navy950)
-                            ) {
-                                Text("Start Call")
-                            }
-                        }
-                    }
-                }
-            }
-        } else {
-            LazyColumn(
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.fillMaxSize()
-            ) {
-                items(callLogs, key = { it.id }) { log ->
-                    Card(
-                        shape = RoundedCornerShape(18.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            ConnectXAvatar(
-                                name = log.contactName,
-                                colorHex = 0xFF10B981,
-                                size = 46.dp
-                            )
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = log.contactName,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = if (log.direction == CallDirection.MISSED) DangerRed else MaterialTheme.colorScheme.onSurface
-                                )
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    val dirIcon = when (log.direction) {
-                                        CallDirection.OUTGOING -> Icons.AutoMirrored.Filled.CallMade
-                                        CallDirection.INCOMING -> Icons.AutoMirrored.Filled.CallReceived
-                                        CallDirection.MISSED -> Icons.AutoMirrored.Filled.CallMissed
-                                    }
+                            Surface(
+                                shape = RoundedCornerShape(24.dp),
+                                color = Emerald500.copy(alpha = 0.14f),
+                                modifier = Modifier.size(72.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
                                     Icon(
-                                        imageVector = dirIcon,
-                                        contentDescription = log.direction.name,
-                                        tint = if (log.direction == CallDirection.MISSED) DangerRed else Emerald500,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Text(
-                                        text = buildString {
-                                            append(if (log.isVideo) "Video" else "Voice")
-                                            append(" • ")
-                                            append(formatTimeShort(log.timestampMillis))
-                                            if (log.durationSec > 0) {
-                                                append(" (${formatDuration(log.durationSec)})")
-                                            }
-                                        },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        imageVector = Icons.AutoMirrored.Filled.PhoneCallback,
+                                        contentDescription = null,
+                                        tint = Emerald500,
+                                        modifier = Modifier.size(34.dp)
                                     )
                                 }
                             }
-                            IconButton(onClick = { onCallbackLog(log, false) }) {
-                                Icon(Icons.Filled.Call, contentDescription = "Voice callback", tint = Emerald500)
+                            Text("No recent calls", style = MaterialTheme.typography.titleLarge)
+                            Text(
+                                text = "Place a live WebRTC voice or video call to any ConnectX contact on another device.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                OutlinedButton(onClick = onOpenContacts) {
+                                    Text("Browse Contacts")
+                                }
+                                if (contacts.isNotEmpty()) {
+                                    Button(
+                                        onClick = { showCallPicker = true },
+                                        colors = ButtonDefaults.buttonColors(containerColor = Emerald500, contentColor = Navy950)
+                                    ) {
+                                        Text("Start Call")
+                                    }
+                                }
                             }
-                            IconButton(onClick = { onCallbackLog(log, true) }) {
-                                Icon(Icons.Filled.Videocam, contentDescription = "Video callback", tint = Emerald500)
+                        }
+                    }
+                } else {
+                    LazyColumn(
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        items(callLogs, key = { it.id }) { log ->
+                            val direction = enumValues<CallDirection>().firstOrNull { it.name == log.direction } ?: CallDirection.OUTGOING
+                            val timeMillis = log.createdAt?.toDate()?.time ?: System.currentTimeMillis()
+                            Card(
+                                shape = RoundedCornerShape(18.dp),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(14.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    ConnectXAvatar(
+                                        name = log.contactName,
+                                        colorHex = 0xFF10B981,
+                                        size = 46.dp
+                                    )
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = log.contactName,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = if (direction == CallDirection.MISSED) DangerRed else MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            val dirIcon = when (direction) {
+                                                CallDirection.OUTGOING -> Icons.AutoMirrored.Filled.CallMade
+                                                CallDirection.INCOMING -> Icons.AutoMirrored.Filled.CallReceived
+                                                CallDirection.MISSED -> Icons.AutoMirrored.Filled.CallMissed
+                                            }
+                                            Icon(
+                                                imageVector = dirIcon,
+                                                contentDescription = direction.name,
+                                                tint = if (direction == CallDirection.MISSED) DangerRed else Emerald500,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Text(
+                                                text = buildString {
+                                                    append(if (log.videoCall) "Video" else "Voice")
+                                                    append(" • ")
+                                                    append(formatTimeShort(timeMillis))
+                                                    if (log.durationSec > 0) {
+                                                        append(" (${formatDuration(log.durationSec.toInt())})")
+                                                    }
+                                                },
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                    if (log.contactId.isNotBlank()) {
+                                        IconButton(onClick = { onCallbackLog(log, false) }) {
+                                            Icon(Icons.Filled.Call, contentDescription = "Voice callback", tint = Emerald500)
+                                        }
+                                        IconButton(onClick = { onCallbackLog(log, true) }) {
+                                            Icon(Icons.Filled.Videocam, contentDescription = "Video callback", tint = Emerald500)
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -231,16 +246,16 @@ fun CallsScreen(
     if (showCallPicker) {
         AlertDialog(
             onDismissRequest = { showCallPicker = false },
-            title = { Text("Start or Test Call") },
+            title = { Text("Start WebRTC Call") },
             text = {
                 if (contacts.isEmpty()) {
-                    Text("Add a contact first in the Contacts tab to start a voice or video call.")
+                    Text("Add a friend first using their ConnectX Code in the Contacts tab to start a voice or video call.")
                 } else {
                     LazyColumn(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.height(260.dp)
                     ) {
-                        items(contacts, key = { it.id }) { contact ->
+                        items(contacts, key = { it.uid }) { contact ->
                             Card(
                                 shape = RoundedCornerShape(14.dp),
                                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
@@ -251,11 +266,11 @@ fun CallsScreen(
                                         .padding(10.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    ConnectXAvatar(name = contact.name, colorHex = contact.avatarColorHex, size = 38.dp)
+                                    ConnectXAvatar(name = contact.displayName, colorHex = contact.avatarColorHex, size = 38.dp)
                                     Spacer(modifier = Modifier.width(10.dp))
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text(contact.name, style = MaterialTheme.typography.titleSmall)
-                                        Text(contact.phone, style = MaterialTheme.typography.bodySmall)
+                                        Text(contact.displayName, style = MaterialTheme.typography.titleSmall)
+                                        Text(contact.connectCode, style = MaterialTheme.typography.bodySmall)
                                     }
                                     IconButton(onClick = {
                                         showCallPicker = false
@@ -268,12 +283,6 @@ fun CallsScreen(
                                         onStartVideoCall(contact)
                                     }) {
                                         Icon(Icons.Filled.Videocam, contentDescription = "Video call", tint = Emerald500)
-                                    }
-                                    TextButton(onClick = {
-                                        showCallPicker = false
-                                        onTestIncomingCall(contact, false)
-                                    }) {
-                                        Text("Ring", style = MaterialTheme.typography.labelSmall)
                                     }
                                 }
                             }

@@ -5,10 +5,8 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.alarm.SmartAlarmScheduler
 import com.example.data.local.AlarmCategory
-import com.example.data.local.CallDirection
 import com.example.data.local.ConnectXDatabase
-import com.example.data.local.MessageType
-import com.example.data.repository.ConnectXRepository
+import com.example.data.local.SmartAlarmEntity
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -27,7 +25,6 @@ class ExampleRobolectricTest {
 
     private lateinit var context: Context
     private lateinit var db: ConnectXDatabase
-    private lateinit var repo: ConnectXRepository
 
     @Before
     fun setup() {
@@ -35,13 +32,6 @@ class ExampleRobolectricTest {
         db = Room.inMemoryDatabaseBuilder(context, ConnectXDatabase::class.java)
             .allowMainThreadQueries()
             .build()
-        repo = ConnectXRepository(
-            db.contactDao(),
-            db.chatDao(),
-            db.messageDao(),
-            db.callLogDao(),
-            db.smartAlarmDao()
-        )
     }
 
     @After
@@ -56,25 +46,7 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `chat messages and call logs persist in Room`() = runBlocking {
-        val contactId = repo.addContact("Elena Vance", "+1 415 555 0111", "Online")
-        val contact = repo.contacts.first().first { it.id == contactId }
-
-        val chatId = repo.getOrCreateDirectChat(contact)
-        repo.sendMessage(chatId, "You", MessageType.TEXT, "Hello ConnectX!")
-        val messages = repo.observeMessages(chatId).first()
-        assertEquals(1, messages.size)
-        assertEquals("Hello ConnectX!", messages.first().textContent)
-
-        repo.logCall(contactId, contact.name, contact.phone, isVideo = true, CallDirection.OUTGOING, durationSec = 42)
-        val calls = repo.callLogs.first()
-        assertEquals(1, calls.size)
-        assertTrue(calls.first().isVideo)
-        assertEquals(42, calls.first().durationSec)
-    }
-
-    @Test
-    fun `smart alarm scheduler computes future trigger time`() {
+    fun `smart alarm scheduler and Room alarm DAO persist alarms`() = runBlocking {
         val base = Calendar.getInstance().apply {
             set(2026, Calendar.DECEMBER, 6, 8, 0, 0)
             set(Calendar.MILLISECOND, 0)
@@ -90,18 +62,16 @@ class ExampleRobolectricTest {
         assertEquals("Once", SmartAlarmScheduler.formatRepeatDays(0))
         assertEquals("Weekdays", SmartAlarmScheduler.formatRepeatDays(0b0011111))
 
-        runBlocking {
-            val id = repo.saveAlarm(
-                com.example.data.local.SmartAlarmEntity(
-                    title = "Call Elena",
-                    hour = 9,
-                    minute = 30,
-                    category = AlarmCategory.CALL_FRIEND,
-                    linkedContactName = "Elena Vance"
-                )
+        val id = db.smartAlarmDao().insertAlarm(
+            SmartAlarmEntity(
+                title = "Call Elena",
+                hour = 9,
+                minute = 30,
+                category = AlarmCategory.CALL_FRIEND,
+                linkedContactName = "Elena Vance"
             )
-            assertTrue(id > 0)
-            assertEquals(1, repo.alarms.first().size)
-        }
+        )
+        assertTrue(id > 0)
+        assertEquals(1, db.smartAlarmDao().observeAllAlarms().first().size)
     }
 }

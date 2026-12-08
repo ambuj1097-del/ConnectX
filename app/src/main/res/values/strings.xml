@@ -9,5 +9,5 @@
     <string name="auth_subtitle">Messaging, HD calls, and Smart Alarms in one secure workspace.</string>
     <string name="sign_out">Log Out</string>
     <string name="upcoming_alarms">Upcoming Smart Alarms</string>
-    <string name="local_mode_notice">Local Device Mode: Data is saved on-device via Room &amp; AlarmManager. Enable Firebase for multi-device cloud sync.</string>
+    <string name="local_mode_notice">Cloud Sync Active: Messages and WebRTC call signaling synchronize across devices in real time via Cloud Firestore.</string>
 </resources>

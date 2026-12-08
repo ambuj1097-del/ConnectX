@@ -40,20 +40,30 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.alarm.AlarmReceiver
 import com.example.alarm.SmartAlarmScheduler
+import com.example.calls.CallNotificationHelper
+import com.example.data.firebase.FirestoreContact
+import com.example.data.firebase.UiState
+import com.example.data.firebase.authStateFlow
+import com.example.data.firebase.signOutFromFirebase
 import com.example.data.local.AlarmCategory
-import com.example.data.local.ContactEntity
 import com.example.data.local.ThemeMode
+import com.example.data.local.UserPreferencesRepository
+import com.example.data.local.UserProfileState
 import com.example.ui.screens.AlarmScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.CallOverlay
@@ -66,6 +76,8 @@ import com.example.ui.theme.ConnectXTheme
 import com.example.ui.theme.Emerald500
 import com.example.ui.theme.Navy950
 import com.example.ui.viewmodel.ConnectXViewModel
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
 
 enum class MainTab(
     val label: String,
@@ -79,39 +91,54 @@ enum class MainTab(
     PROFILE("Profile", Icons.Filled.Person, Icons.Outlined.Person)
 }
 
+data class PendingAlarmNavigation(
+    val actionType: String,
+    val contactUid: String,
+    val contactName: String
+)
+
 class MainActivity : ComponentActivity() {
-    private var pendingAlarmAction by mutableStateOf<Pair<String, Long>?>(null)
+    private var pendingAlarmAction by mutableStateOf<PendingAlarmNavigation?>(null)
+    private var pendingCallAction by mutableStateOf<Pair<String, String>?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        extractAlarmAction(intent)
+        extractIntents(intent)
 
         setContent {
-            val viewModel: ConnectXViewModel = viewModel()
-            val userProfile by viewModel.userProfile.collectAsStateWithLifecycle()
+            val context = LocalContext.current
+            val prefsRepo = remember(context) { UserPreferencesRepository(context.applicationContext) }
+            val prefState by prefsRepo.userProfile.collectAsStateWithLifecycle(initialValue = UserProfileState())
+            val currentUser by remember { Firebase.auth.authStateFlow() }
+                .collectAsStateWithLifecycle(initialValue = Firebase.auth.currentUser)
 
-            val darkTheme = when (userProfile.themeMode) {
+            val darkTheme = when (prefState.themeMode) {
                 ThemeMode.DARK -> true
                 ThemeMode.LIGHT -> false
                 ThemeMode.SYSTEM -> isSystemInDarkTheme()
             }
 
             ConnectXTheme(darkTheme = darkTheme) {
-                if (!userProfile.isAuthenticated) {
+                val user = currentUser
+                if (user == null) {
                     AuthScreen(
-                        initialName = userProfile.displayName,
-                        initialPhone = userProfile.phoneNumber,
-                        onAuthCompleted = { name, phone, avatarUri ->
-                            viewModel.completeSignIn(name, phone, avatarUri)
-                        }
+                        onAuthSuccess = { /* Reactive authStateFlow navigates automatically */ }
                     )
                 } else {
-                    ConnectXMainWorkspace(
-                        viewModel = viewModel,
-                        pendingAlarmAction = pendingAlarmAction,
-                        onConsumedAlarmAction = { pendingAlarmAction = null }
-                    )
+                    key(user.uid) {
+                        val vm: ConnectXViewModel = viewModel(
+                            key = user.uid,
+                            factory = ConnectXViewModel.provideFactory(context.applicationContext, user.uid)
+                        )
+                        ConnectXMainWorkspace(
+                            viewModel = vm,
+                            pendingAlarmAction = pendingAlarmAction,
+                            onConsumedAlarmAction = { pendingAlarmAction = null },
+                            pendingCallAction = pendingCallAction,
+                            onConsumedCallAction = { pendingCallAction = null }
+                        )
+                    }
                 }
             }
         }
@@ -119,14 +146,27 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        extractAlarmAction(intent)
+        extractIntents(intent)
     }
 
-    private fun extractAlarmAction(intent: Intent?) {
-        val type = intent?.getStringExtra(AlarmReceiver.EXTRA_ACTION_TYPE) ?: return
-        val contactId = intent.getLongExtra(SmartAlarmScheduler.EXTRA_CONTACT_ID, -1L)
-        if (contactId > 0) {
-            pendingAlarmAction = type to contactId
+    private fun extractIntents(intent: Intent?) {
+        if (intent == null) return
+
+        val alarmType = intent.getStringExtra(AlarmReceiver.EXTRA_ACTION_TYPE)
+        val contactUid = intent.getStringExtra(SmartAlarmScheduler.EXTRA_CONTACT_PHONE) ?: ""
+        val contactName = intent.getStringExtra(SmartAlarmScheduler.EXTRA_CONTACT_NAME) ?: "Contact"
+        if (!alarmType.isNullOrBlank() && contactUid.isNotBlank()) {
+            pendingAlarmAction = PendingAlarmNavigation(
+                actionType = alarmType,
+                contactUid = contactUid,
+                contactName = contactName
+            )
+        }
+
+        val callId = intent.getStringExtra(CallNotificationHelper.EXTRA_CALL_ID)
+        val callAction = intent.getStringExtra(CallNotificationHelper.EXTRA_CALL_ACTION)
+        if (!callId.isNullOrBlank() && !callAction.isNullOrBlank()) {
+            pendingCallAction = callId to callAction
         }
     }
 }
@@ -134,13 +174,20 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun ConnectXMainWorkspace(
     viewModel: ConnectXViewModel,
-    pendingAlarmAction: Pair<String, Long>?,
-    onConsumedAlarmAction: () -> Unit
+    pendingAlarmAction: PendingAlarmNavigation?,
+    onConsumedAlarmAction: () -> Unit,
+    pendingCallAction: Pair<String, String>?,
+    onConsumedCallAction: () -> Unit
 ) {
-    val userProfile by viewModel.userProfile.collectAsStateWithLifecycle()
-    val contacts by viewModel.contacts.collectAsStateWithLifecycle()
-    val chats by viewModel.chats.collectAsStateWithLifecycle()
-    val callLogs by viewModel.callLogs.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+
+    val myProfile by viewModel.myProfile.collectAsStateWithLifecycle()
+    val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
+    val contactsState by viewModel.contactsState.collectAsStateWithLifecycle()
+    val chatsState by viewModel.chatsState.collectAsStateWithLifecycle()
+    val callLogsState by viewModel.callLogsState.collectAsStateWithLifecycle()
     val alarms by viewModel.alarms.collectAsStateWithLifecycle()
     val enabledAlarms by viewModel.enabledAlarms.collectAsStateWithLifecycle()
     val callState by viewModel.callState.collectAsStateWithLifecycle()
@@ -148,9 +195,11 @@ private fun ConnectXMainWorkspace(
     val isRecordingVoice by viewModel.isRecordingVoice.collectAsStateWithLifecycle()
     val recordingSeconds by viewModel.recordingSeconds.collectAsStateWithLifecycle()
 
+    val contacts = (contactsState as? UiState.Success)?.data ?: emptyList()
+
     var currentTab by remember { mutableStateOf(MainTab.CHATS) }
-    var activeChatId by remember { mutableStateOf<Long?>(null) }
-    var reminderContact by remember { mutableStateOf<ContactEntity?>(null) }
+    var activeChatId by remember { mutableStateOf<String?>(null) }
+    var reminderContact by remember { mutableStateOf<FirestoreContact?>(null) }
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(Unit) {
@@ -159,14 +208,26 @@ private fun ConnectXMainWorkspace(
         }
     }
 
+    LaunchedEffect(activeChatId) {
+        viewModel.setActiveOpenChat(activeChatId)
+    }
+
+    LaunchedEffect(pendingCallAction) {
+        val action = pendingCallAction ?: return@LaunchedEffect
+        viewModel.handleIncomingCallNotificationIntent(action.first, action.second)
+        onConsumedCallAction()
+    }
+
     LaunchedEffect(pendingAlarmAction, contacts) {
         val action = pendingAlarmAction ?: return@LaunchedEffect
-        val contact = contacts.firstOrNull { it.id == action.second } ?: return@LaunchedEffect
-        if (action.first == AlarmCategory.CALL_FRIEND.name) {
-            viewModel.startOutgoingCall(contact.id, contact.name, contact.phone, isVideo = false)
+        val matched = contacts.firstOrNull { it.uid == action.contactUid }
+        val peerUid = matched?.uid ?: action.contactUid
+        val peerName = matched?.displayName ?: action.contactName
+        if (action.actionType == AlarmCategory.CALL_FRIEND.name) {
+            viewModel.startOutgoingCall(peerUid, peerName, isVideo = false)
             onConsumedAlarmAction()
-        } else if (action.first == AlarmCategory.MESSAGE_FRIEND.name) {
-            viewModel.openChatWithContact(contact) { chatId ->
+        } else if (action.actionType == AlarmCategory.MESSAGE_FRIEND.name) {
+            viewModel.openChatWithPeerUid(peerUid, peerName) { chatId ->
                 activeChatId = chatId
                 currentTab = MainTab.CHATS
             }
@@ -253,35 +314,39 @@ private fun ConnectXMainWorkspace(
                             if (isTwoPaneChats) {
                                 Row(modifier = Modifier.fillMaxSize()) {
                                     ChatsScreen(
-                                        chats = chats,
-                                        contacts = contacts,
+                                        currentUserId = viewModel.currentUserId,
+                                        chatsState = chatsState,
+                                        contactsState = contactsState,
                                         enabledAlarms = enabledAlarms,
                                         selectedChatId = selectedChatId,
-                                        onSelectChat = { id ->
-                                            activeChatId = id
-                                            viewModel.clearChatUnread(id)
-                                        },
+                                        onSelectChat = { id -> activeChatId = id },
                                         onStartChatWithContact = { contact ->
                                             viewModel.openChatWithContact(contact) { id -> activeChatId = id }
                                         },
                                         onCreateGroup = { title, members ->
                                             viewModel.createGroupChat(title, members) { id -> activeChatId = id }
                                         },
-                                        onTogglePinChat = viewModel::togglePinChat,
                                         onDeleteChat = { id ->
                                             if (activeChatId == id) activeChatId = null
                                             viewModel.deleteChat(id)
                                         },
                                         onOpenAlarms = { currentTab = MainTab.ALARM },
                                         onToggleAlarm = viewModel::toggleAlarm,
-                                        onLoadStarterWorkspace = viewModel::populateStarterWorkspace,
+                                        onOpenContacts = { currentTab = MainTab.CONTACTS },
                                         modifier = Modifier.width(360.dp)
                                     )
-                                    val chat by viewModel.observeChat(selectedChatId ?: -1L)
-                                        .collectAsStateWithLifecycle(initialValue = null)
-                                    val msgs by viewModel.observeMessages(selectedChatId ?: -1L)
-                                        .collectAsStateWithLifecycle(initialValue = emptyList())
+                                    val chat by remember(selectedChatId) {
+                                        if (selectedChatId != null) viewModel.observeChat(selectedChatId)
+                                        else kotlinx.coroutines.flow.flowOf(null)
+                                    }.collectAsStateWithLifecycle(initialValue = null)
+
+                                    val msgs by remember(selectedChatId) {
+                                        if (selectedChatId != null) viewModel.observeMessages(selectedChatId)
+                                        else kotlinx.coroutines.flow.flowOf(emptyList())
+                                    }.collectAsStateWithLifecycle(initialValue = emptyList())
+
                                     ChatDetailScreen(
+                                        currentUserId = viewModel.currentUserId,
                                         chat = chat,
                                         messages = msgs,
                                         voicePlaybackState = voicePlayback,
@@ -290,41 +355,49 @@ private fun ConnectXMainWorkspace(
                                         showBackButton = false,
                                         onBack = { activeChatId = null },
                                         onSendText = { text ->
-                                            selectedChatId?.let { viewModel.sendTextMessage(it, text) }
+                                            chat?.let { viewModel.sendTextMessage(it, text) }
                                         },
                                         onSendImageOrVideo = { uri, isVideo ->
-                                            selectedChatId?.let { viewModel.sendMediaMessage(it, uri, isVideo) }
+                                            chat?.let { viewModel.sendMediaMessage(it, uri, isVideo) }
                                         },
                                         onSendDocument = { uri ->
-                                            selectedChatId?.let { viewModel.sendDocumentMessage(it, uri) }
+                                            chat?.let { viewModel.sendDocumentMessage(it, uri) }
                                         },
                                         onStartVoiceRecording = viewModel::startVoiceRecording,
                                         onStopAndSendVoice = {
-                                            selectedChatId?.let { viewModel.stopAndSendVoiceRecording(it) }
+                                            chat?.let { viewModel.stopAndSendVoiceRecording(it) }
                                         },
                                         onCancelVoiceRecording = viewModel::cancelVoiceRecording,
                                         onToggleVoicePlay = viewModel::toggleVoicePlayback,
                                         onStartVoiceCall = {
                                             chat?.let { c ->
-                                                val phone = contacts.firstOrNull { it.id == c.contactId }?.phone ?: ""
-                                                viewModel.startOutgoingCall(c.contactId, c.title, phone, isVideo = false)
+                                                val peerUid = c.peerUidFor(viewModel.currentUserId)
+                                                if (!peerUid.isNullOrBlank()) {
+                                                    viewModel.startOutgoingCall(peerUid, c.displayTitleFor(viewModel.currentUserId), isVideo = false)
+                                                }
                                             }
                                         },
                                         onStartVideoCall = {
                                             chat?.let { c ->
-                                                val phone = contacts.firstOrNull { it.id == c.contactId }?.phone ?: ""
-                                                viewModel.startOutgoingCall(c.contactId, c.title, phone, isVideo = true)
+                                                val peerUid = c.peerUidFor(viewModel.currentUserId)
+                                                if (!peerUid.isNullOrBlank()) {
+                                                    viewModel.startOutgoingCall(peerUid, c.displayTitleFor(viewModel.currentUserId), isVideo = true)
+                                                }
                                             }
                                         },
                                         modifier = Modifier.weight(1f)
                                     )
                                 }
                             } else if (selectedChatId != null) {
-                                val chat by viewModel.observeChat(selectedChatId)
-                                    .collectAsStateWithLifecycle(initialValue = null)
-                                val msgs by viewModel.observeMessages(selectedChatId)
-                                    .collectAsStateWithLifecycle(initialValue = emptyList())
+                                val chat by remember(selectedChatId) {
+                                    viewModel.observeChat(selectedChatId)
+                                }.collectAsStateWithLifecycle(initialValue = null)
+                                val msgs by remember(selectedChatId) {
+                                    viewModel.observeMessages(selectedChatId)
+                                }.collectAsStateWithLifecycle(initialValue = emptyList())
+
                                 ChatDetailScreen(
+                                    currentUserId = viewModel.currentUserId,
                                     chat = chat,
                                     messages = msgs,
                                     voicePlaybackState = voicePlayback,
@@ -335,72 +408,81 @@ private fun ConnectXMainWorkspace(
                                         viewModel.cancelVoiceRecording()
                                         activeChatId = null
                                     },
-                                    onSendText = { text -> viewModel.sendTextMessage(selectedChatId, text) },
-                                    onSendImageOrVideo = { uri, isVideo -> viewModel.sendMediaMessage(selectedChatId, uri, isVideo) },
-                                    onSendDocument = { uri -> viewModel.sendDocumentMessage(selectedChatId, uri) },
+                                    onSendText = { text ->
+                                        chat?.let { viewModel.sendTextMessage(it, text) }
+                                    },
+                                    onSendImageOrVideo = { uri, isVideo ->
+                                        chat?.let { viewModel.sendMediaMessage(it, uri, isVideo) }
+                                    },
+                                    onSendDocument = { uri ->
+                                        chat?.let { viewModel.sendDocumentMessage(it, uri) }
+                                    },
                                     onStartVoiceRecording = viewModel::startVoiceRecording,
-                                    onStopAndSendVoice = { viewModel.stopAndSendVoiceRecording(selectedChatId) },
+                                    onStopAndSendVoice = {
+                                        chat?.let { viewModel.stopAndSendVoiceRecording(it) }
+                                    },
                                     onCancelVoiceRecording = viewModel::cancelVoiceRecording,
                                     onToggleVoicePlay = viewModel::toggleVoicePlayback,
                                     onStartVoiceCall = {
                                         chat?.let { c ->
-                                            val phone = contacts.firstOrNull { it.id == c.contactId }?.phone ?: ""
-                                            viewModel.startOutgoingCall(c.contactId, c.title, phone, isVideo = false)
+                                            val peerUid = c.peerUidFor(viewModel.currentUserId)
+                                            if (!peerUid.isNullOrBlank()) {
+                                                viewModel.startOutgoingCall(peerUid, c.displayTitleFor(viewModel.currentUserId), isVideo = false)
+                                            }
                                         }
                                     },
                                     onStartVideoCall = {
                                         chat?.let { c ->
-                                            val phone = contacts.firstOrNull { it.id == c.contactId }?.phone ?: ""
-                                            viewModel.startOutgoingCall(c.contactId, c.title, phone, isVideo = true)
+                                            val peerUid = c.peerUidFor(viewModel.currentUserId)
+                                            if (!peerUid.isNullOrBlank()) {
+                                                viewModel.startOutgoingCall(peerUid, c.displayTitleFor(viewModel.currentUserId), isVideo = true)
+                                            }
                                         }
                                     }
                                 )
                             } else {
                                 ChatsScreen(
-                                    chats = chats,
-                                    contacts = contacts,
+                                    currentUserId = viewModel.currentUserId,
+                                    chatsState = chatsState,
+                                    contactsState = contactsState,
                                     enabledAlarms = enabledAlarms,
                                     selectedChatId = null,
-                                    onSelectChat = { id ->
-                                        activeChatId = id
-                                        viewModel.clearChatUnread(id)
-                                    },
+                                    onSelectChat = { id -> activeChatId = id },
                                     onStartChatWithContact = { contact ->
                                         viewModel.openChatWithContact(contact) { id -> activeChatId = id }
                                     },
                                     onCreateGroup = { title, members ->
                                         viewModel.createGroupChat(title, members) { id -> activeChatId = id }
                                     },
-                                    onTogglePinChat = viewModel::togglePinChat,
                                     onDeleteChat = viewModel::deleteChat,
                                     onOpenAlarms = { currentTab = MainTab.ALARM },
                                     onToggleAlarm = viewModel::toggleAlarm,
-                                    onLoadStarterWorkspace = viewModel::populateStarterWorkspace
+                                    onOpenContacts = { currentTab = MainTab.CONTACTS }
                                 )
                             }
                         }
 
                         MainTab.CALLS -> CallsScreen(
-                            callLogs = callLogs,
-                            contacts = contacts,
+                            callLogsState = callLogsState,
+                            contactsState = contactsState,
                             onStartVoiceCall = { contact ->
-                                viewModel.startOutgoingCall(contact.id, contact.name, contact.phone, isVideo = false)
+                                viewModel.startOutgoingCall(contact.uid, contact.displayName, isVideo = false)
                             },
                             onStartVideoCall = { contact ->
-                                viewModel.startOutgoingCall(contact.id, contact.name, contact.phone, isVideo = true)
+                                viewModel.startOutgoingCall(contact.uid, contact.displayName, isVideo = true)
                             },
-                            onTestIncomingCall = viewModel::triggerIncomingCallTest,
                             onCallbackLog = { log, isVideo ->
-                                viewModel.startOutgoingCall(log.contactId, log.contactName, log.contactPhone, isVideo)
+                                viewModel.startOutgoingCall(log.contactId, log.contactName, isVideo)
                             },
                             onClearHistory = viewModel::clearCallHistory,
                             onOpenContacts = { currentTab = MainTab.CONTACTS }
                         )
 
                         MainTab.CONTACTS -> ContactsScreen(
-                            contacts = contacts,
-                            onAddContact = { name, phone, about -> viewModel.addContact(name, phone, about) },
-                            onDeleteContact = viewModel::deleteContact,
+                            myConnectCode = myProfile?.connectCode ?: "",
+                            contactsState = contactsState,
+                            onAddContactByCode = { code -> viewModel.addContactByCode(code) },
+                            onDeleteContact = viewModel::removeContact,
                             onMessageContact = { contact ->
                                 viewModel.openChatWithContact(contact) { chatId ->
                                     activeChatId = chatId
@@ -408,16 +490,15 @@ private fun ConnectXMainWorkspace(
                                 }
                             },
                             onVoiceCallContact = { contact ->
-                                viewModel.startOutgoingCall(contact.id, contact.name, contact.phone, isVideo = false)
+                                viewModel.startOutgoingCall(contact.uid, contact.displayName, isVideo = false)
                             },
                             onVideoCallContact = { contact ->
-                                viewModel.startOutgoingCall(contact.id, contact.name, contact.phone, isVideo = true)
+                                viewModel.startOutgoingCall(contact.uid, contact.displayName, isVideo = true)
                             },
                             onSetReminderForContact = { contact ->
                                 reminderContact = contact
                                 currentTab = MainTab.ALARM
-                            },
-                            onLoadStarterContacts = viewModel::populateStarterWorkspace
+                            }
                         )
 
                         MainTab.ALARM -> AlarmScreen(
@@ -435,10 +516,17 @@ private fun ConnectXMainWorkspace(
                         )
 
                         MainTab.PROFILE -> ProfileScreen(
-                            userProfile = userProfile,
+                            profile = myProfile,
+                            themeMode = themeMode,
                             onUpdateProfile = viewModel::updateProfile,
                             onSetThemeMode = viewModel::setThemeMode,
-                            onLogout = viewModel::logout
+                            onLogout = {
+                                signOutFromFirebase(
+                                    credentialManager = credentialManager,
+                                    scope = scope,
+                                    onBeforeSignOut = { viewModel.prepareSignOut() }
+                                )
+                            }
                         )
                     }
                 }
@@ -447,9 +535,10 @@ private fun ConnectXMainWorkspace(
 
         CallOverlay(
             callState = callState,
+            webRtcEngine = viewModel.webRtcEngine,
             onAccept = viewModel::acceptIncomingCall,
             onReject = viewModel::rejectIncomingCall,
-            onEndCall = viewModel::endActiveCall,
+            onEndCall = { viewModel.endActiveCall() },
             onToggleMute = viewModel::toggleCallMute,
             onToggleSpeaker = viewModel::toggleCallSpeaker,
             onToggleCamera = viewModel::toggleCallCamera,

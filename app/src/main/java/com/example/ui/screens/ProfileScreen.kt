@@ -1,17 +1,16 @@
 package com.example.ui.screens
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.clickable
+import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -19,15 +18,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
-import androidx.compose.material.icons.filled.CameraAlt
-import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Security
@@ -59,8 +57,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.alarm.SmartAlarmScheduler
+import com.example.data.firebase.FirestoreUserProfile
 import com.example.data.local.ThemeMode
-import com.example.data.local.UserProfileState
 import com.example.ui.components.ConnectXAvatar
 import com.example.ui.theme.DangerRed
 import com.example.ui.theme.Emerald500
@@ -68,8 +66,9 @@ import com.example.ui.theme.Navy950
 
 @Composable
 fun ProfileScreen(
-    userProfile: UserProfileState,
-    onUpdateProfile: (name: String, about: String, avatarUri: String?) -> Unit,
+    profile: FirestoreUserProfile?,
+    themeMode: ThemeMode,
+    onUpdateProfile: (name: String, phone: String, about: String) -> Unit,
     onSetThemeMode: (ThemeMode) -> Unit,
     onLogout: () -> Unit,
     modifier: Modifier = Modifier
@@ -78,13 +77,10 @@ fun ProfileScreen(
     var showEditDialog by remember { mutableStateOf(false) }
     var showLogoutDialog by remember { mutableStateOf(false) }
 
-    val photoPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri: Uri? ->
-        if (uri != null) {
-            onUpdateProfile(userProfile.displayName, userProfile.about, uri.toString())
-        }
-    }
+    val displayName = profile?.displayName?.ifBlank { "ConnectX User" } ?: "ConnectX User"
+    val connectCode = profile?.connectCode ?: ""
+    val phoneNumber = profile?.phoneNumber ?: ""
+    val about = profile?.about ?: "Available on ConnectX"
 
     val cameraGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
     val micGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
@@ -107,58 +103,72 @@ fun ProfileScreen(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(18.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    modifier = Modifier.clickable {
-                        photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                    }
+            Column(modifier = Modifier.padding(18.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     ConnectXAvatar(
-                        name = userProfile.displayName.ifBlank { "ConnectX User" },
+                        name = displayName,
                         colorHex = 0xFF10B981,
-                        avatarUri = userProfile.avatarUri,
+                        online = true,
                         size = 70.dp
                     )
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = Emerald500,
-                        modifier = Modifier
-                            .size(26.dp)
-                            .align(Alignment.BottomEnd)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(Icons.Filled.CameraAlt, contentDescription = "Change avatar", tint = Navy950, modifier = Modifier.size(15.dp))
+                    Spacer(modifier = Modifier.width(16.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = displayName,
+                            style = MaterialTheme.typography.titleLarge
+                        )
+                        if (phoneNumber.isNotBlank()) {
+                            Text(
+                                text = phoneNumber,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Emerald500
+                            )
                         }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = about,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    IconButton(
+                        onClick = { showEditDialog = true },
+                        modifier = Modifier.testTag("edit_profile_button")
+                    ) {
+                        Icon(Icons.Filled.Edit, contentDescription = "Edit profile", tint = Emerald500)
                     }
                 }
-                Spacer(modifier = Modifier.width(16.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = userProfile.displayName.ifBlank { "ConnectX User" },
-                        style = MaterialTheme.typography.titleLarge
-                    )
-                    Text(
-                        text = userProfile.phoneNumber,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Emerald500
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = userProfile.about,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                IconButton(
-                    onClick = { showEditDialog = true },
-                    modifier = Modifier.testTag("edit_profile_button")
-                ) {
-                    Icon(Icons.Filled.Edit, contentDescription = "Edit profile", tint = Emerald500)
+
+                if (connectCode.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = Emerald500.copy(alpha = 0.14f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column {
+                                Text("Shareable ConnectX Code", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(connectCode, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Emerald500)
+                            }
+                            IconButton(onClick = {
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                cm.setPrimaryClip(ClipData.newPlainText("ConnectX Code", connectCode))
+                                Toast.makeText(context, "Copied $connectCode", Toast.LENGTH_SHORT).show()
+                            }) {
+                                Icon(Icons.Filled.ContentCopy, contentDescription = "Copy ConnectX Code", tint = Emerald500)
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -182,7 +192,7 @@ fun ProfileScreen(
                 ) {
                     ThemeMode.entries.forEach { mode ->
                         FilterChip(
-                            selected = userProfile.themeMode == mode,
+                            selected = themeMode == mode,
                             onClick = { onSetThemeMode(mode) },
                             label = { Text(mode.label) },
                             modifier = Modifier.testTag("theme_chip_${mode.name}")
@@ -205,9 +215,9 @@ fun ProfileScreen(
                     Icon(Icons.Filled.Security, contentDescription = null, tint = Emerald500)
                     Text("Permissions & Hardware", style = MaterialTheme.typography.titleMedium)
                 }
-                PermissionRow("Camera (Video Calls)", cameraGranted)
-                PermissionRow("Microphone (Voice Notes & Calls)", micGranted)
-                PermissionRow("Notifications (Alarms)", notifGranted)
+                PermissionRow("Camera (WebRTC Video Calls)", cameraGranted)
+                PermissionRow("Microphone (Voice & Calls)", micGranted)
+                PermissionRow("Notifications (Calls & Alarms)", notifGranted)
                 PermissionRow("Exact Alarm Scheduling", exactAlarmGranted)
 
                 OutlinedButton(
@@ -235,11 +245,11 @@ fun ProfileScreen(
                 verticalAlignment = Alignment.Top,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Icon(Icons.Filled.CloudOff, contentDescription = null, tint = Emerald500)
+                Icon(Icons.Filled.CloudDone, contentDescription = null, tint = Emerald500)
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Local Device Mode", style = MaterialTheme.typography.titleSmall)
+                    Text("Firebase Cloud Sync Active", style = MaterialTheme.typography.titleSmall)
                     Text(
-                        text = "Firebase setup was declined, so chats, contacts, call logs, and Smart Alarms run locally using Room, DataStore, CameraX, and Android AlarmManager. Multi-device sync, FCM push, and remote WebRTC signaling require Firebase configuration.",
+                        text = "Google Sign-In, Cloud Firestore real-time chat & receipts, and WebRTC voice/video call signaling are active across devices. Smart Alarms run natively via AlarmManager. Enable Firebase Storage in Firebase Console if you want binary photo/video/audio file uploads across phones.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -263,8 +273,9 @@ fun ProfileScreen(
     }
 
     if (showEditDialog) {
-        var name by remember { mutableStateOf(userProfile.displayName) }
-        var about by remember { mutableStateOf(userProfile.about) }
+        var name by remember(profile) { mutableStateOf(displayName) }
+        var phone by remember(profile) { mutableStateOf(phoneNumber) }
+        var bio by remember(profile) { mutableStateOf(about) }
 
         AlertDialog(
             onDismissRequest = { showEditDialog = false },
@@ -278,8 +289,14 @@ fun ProfileScreen(
                         singleLine = true
                     )
                     OutlinedTextField(
-                        value = about,
-                        onValueChange = { about = it },
+                        value = phone,
+                        onValueChange = { phone = it },
+                        label = { Text("Phone Number (optional)") },
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = bio,
+                        onValueChange = { bio = it },
                         label = { Text("About / Bio") },
                         maxLines = 2
                     )
@@ -289,7 +306,7 @@ fun ProfileScreen(
                 Button(
                     enabled = name.trim().length >= 2,
                     onClick = {
-                        onUpdateProfile(name, about, userProfile.avatarUri)
+                        onUpdateProfile(name, phone, bio)
                         showEditDialog = false
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = Emerald500, contentColor = Navy950)
@@ -307,7 +324,7 @@ fun ProfileScreen(
         AlertDialog(
             onDismissRequest = { showLogoutDialog = false },
             title = { Text("Log out of ConnectX?") },
-            text = { Text("Your local messages, contacts, and scheduled alarms remain safely stored on this device.") },
+            text = { Text("Your cloud chats remain synced to your Google account, and local Smart Alarms stay scheduled on this device.") },
             confirmButton = {
                 Button(
                     onClick = {

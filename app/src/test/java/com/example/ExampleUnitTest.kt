@@ -1,7 +1,9 @@
 package com.example
 
 import com.example.alarm.SmartAlarmScheduler
+import com.example.data.firebase.FirestoreChat
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.Calendar
@@ -38,5 +40,24 @@ class ExampleUnitTest {
         assertEquals("Weekdays", SmartAlarmScheduler.formatRepeatDays(0b0011111))
         assertEquals("Weekends", SmartAlarmScheduler.formatRepeatDays(0b1100000))
         assertEquals("Mon, Wed, Fri", SmartAlarmScheduler.formatRepeatDays(0b0010101))
+    }
+
+    @Test
+    fun firestoreDirectChatResolvesPeerTitleAndUid() {
+        val chat = FirestoreChat(
+            id = "dm_userA_userB",
+            title = "Fallback",
+            groupChat = false,
+            memberUids = listOf("userA", "userB"),
+            participantNames = mapOf("userA" to "Alice", "userB" to "Bob")
+        )
+        assertEquals("Bob", chat.displayTitleFor("userA"))
+        assertEquals("Alice", chat.displayTitleFor("userB"))
+        assertEquals("userB", chat.peerUidFor("userA"))
+        assertEquals("userA", chat.peerUidFor("userB"))
+
+        val group = chat.copy(title = "Project Team", groupChat = true)
+        assertEquals("Project Team", group.displayTitleFor("userA"))
+        assertNull(group.peerUidFor("userA"))
     }
 }
